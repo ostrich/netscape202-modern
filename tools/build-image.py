@@ -172,6 +172,7 @@ def main(stage):
         (0xC3B8, 0x68, 0xC08B),
         (0xC3CE, 0x68, 0xC08B),
         (0xC3E1, 0x68, 0xC08B),
+        (0xC78D, 0x68, 0xC4A6),  # Window menu creates dynamic windowButton widgets.
         (0xCCEC, 0x68, 0xCCC4),
         (0xCD1C, 0x68, 0xCCFE),
         (0xCD57, 0x68, 0xCD2C),
@@ -238,10 +239,71 @@ def main(stage):
         (0x702A, 0x68, 0x6FCC),
         (0x70DA, 0x68, 0x707C),
         (0x719A, 0x68, 0x712C),
+        (0x77B8, 0x68, 0x7786),  # About Netscape passes "about:" to the URL loader.
+        # Open File, Save As, and Document Source.
+        (0x374C, 0x68, 0x36F4),
+        (0x3A80, 0x68, 0x399F),
+        (0x3A92, 0x68, 0x39C2),
+        (0x3C3A, 0x68, 0x39D2),
+        (0x3C4E, 0x68, 0x39DD),
+        (0x3C62, 0x68, 0x39E7),
+        (0x3C76, 0x68, 0x399F),
+        (0x3DB9, 0x68, 0x39F0),
+        (0x3ED9, 0x68, 0x3E85),
+        (0x3F30, 0x68, 0x3E85),
+        (0x424B, 0x68, 0x39DD),
+        (0x4260, 0x68, 0x39E7),
+        (0x4278, 0x68, 0x39D2),
+        (0x431A, 0xBF, 0x39DD),
+        (0x432F, 0x68, 0x420C),
+        (0x435E, 0x68, 0x4218),
+        (0x4430, 0x68, 0x3E85),
+        (0x4545, 0x68, 0x44EC),
+        (0x4556, 0x68, 0x44EC),
+        # Page and link context menus.
+        (0x9CF4, 0x68, 0x9AEA),
+        (0x9D44, 0x68, 0x7786),
+        (0x9DFF, 0x68, 0x9B07),
+        (0x9EEE, 0x68, 0x9B0F),
+        (0x9F08, 0x68, 0x9B15),
+        (0x9F1F, 0x68, 0x9B1B),
+        (0xA002, 0xBF, 0x7E90),
+        (0xA0EC, 0x68, 0x9B2A),
+        (0xA114, 0x68, 0x9B35),
+        (0xA1D8, 0x68, 0x9B40),
+        (0xA35E, 0x68, 0x9B2A),
+        (0xA386, 0x68, 0x9B35),
+        (0xA448, 0x68, 0x9B40),
+        (0xA7D4, 0x68, 0x9B2A),
+        # File selector and print dialog.
+        (0xE205, 0x68, 0xE06B),
+        (0xE294, 0x68, 0xE07E),
+        (0xE2AB, 0x68, 0xD095),
+        (0xE301, 0x68, 0xE08B),
+        (0xE31E, 0x68, 0xE091),
+        (0xE351, 0x68, 0xE09C),
+        (0xE362, 0x68, 0xE0A1),
+        (0xE39E, 0x68, 0xE091),
+        (0xE438, 0x68, 0xE0A4),
+        (0xE5C9, 0x68, 0xE0AB),
+        (0xEA0F, 0xBE, 0xE8D3),
+        (0xEB6C, 0x68, 0xE8D6),
+        (0xEB7E, 0x68, 0xE8DC),
+        (0x12F9F, 0x68, 0xEE1B),
     ):
         prefix = bytes([opcode])
         replace(app, instruction - app_base, prefix + struct.pack("<I", pointer),
                 prefix + struct.pack("<I", CODE_BASE + pointer))
+    # Stream names and suggested filenames stored directly in memory.
+    for instruction, encoding in (
+        (0x42E3, "c7 02 05 42 00 00"),
+        (0x4747, "c7 00 e0 46 00 00"),
+        (0xE907, "c7 45 e8 c8 e8 00 00"),
+        (0xEB90, "c7 45 e0 e1 e8 00 00"),
+        (0xEBB8, "c7 45 e0 e6 e8 00 00"),
+    ):
+        expected = bytes.fromhex(encoding)
+        replace(app, instruction - app_base, expected, expected[:-1] + b"\x80")
     # The same widget name is passed to Xt by several dialog constructors.
     for instruction in (0xD413, 0xEF8C, 0xF931, 0x106CD, 0x1130D,
                         0x12EAA, 0x1429D, 0x14C3A, 0x153DE):
@@ -281,8 +343,20 @@ def main(stage):
     menus_end = 0x38A2DC - app_base
     if struct.unpack_from("<3I", app, menus_offset) != (0x7D04, 0, 1):
         raise ValueError("unexpected Netscape menu descriptor table")
+    # Page/link, image, and delayed-image descriptors are in separate arrays.
+    context_menus = []
+    for address, count, name in (
+        (0x38A2E4, 7, 0x7E98),
+        (0x38A390, 3, 0x9A2F),
+        (0x38A3DC, 1, 0x9A39),
+    ):
+        offset = address - app_base
+        if struct.unpack_from("<I", app, offset) != (name,):
+            raise ValueError(f"unexpected Netscape context menu descriptor at {address:#x}")
+        context_menus.append(range(offset, offset + count * 24, 24))
     for offsets in (range(actions_offset, actions_offset + 54 * 8, 8),
-                    range(menus_offset, menus_end, 24)):
+                    range(menus_offset, menus_end, 24),
+                    *context_menus):
         for offset in offsets:
             name, = struct.unpack_from("<I", app, offset)
             if app_base <= name < 0x10000:
