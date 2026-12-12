@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 APP_NAME='Netscape Navigator 2.02'
@@ -34,9 +35,9 @@ profile=$(cd -- "$profile" && pwd)
 exec 7>"$profile/.netscape202.lock"
 flock -n 7 || die "$APP_NAME is already running with this profile."
 
-trap unregister_fonts EXIT
+trap unregister_session_font EXIT
 if [[ ${NETSCAPE202_FONTS:-1} != 0 ]]; then
-    register_fonts "$font_path"
+    register_session_font "$font_path"
 fi
 
 # Netscape's Best visual may use ARGB, but its image pixels supply only RGB.

@@ -76,6 +76,40 @@ unregister_fonts() {
     fi
 }
 
+# Serialize changes to the X server font path. Only sessions using a path
+# we added hold a shared lock on fd 8. The last one removes it on exit.
+register_session_font() {
+    local path=$1 display=${DISPLAY/#unix:/:}
+    if [[ $display =~ ^(.*:[0-9]+)\.[0-9]+$ ]]; then
+        display=${BASH_REMATCH[1]}
+    fi
+    exec 8>>"$root/build/fonts-${display//\//_}.lock"
+    {
+        flock -x 6
+        if flock -xn 8; then
+            register_fonts "$path"
+        else
+            added_fonts=("$path")
+        fi
+        if (( ${#added_fonts[@]} )); then
+            flock -s 8
+        else
+            exec 8>&-
+        fi
+    } 6<"$root/build"
+}
+
+unregister_session_font() {
+    (( ${#added_fonts[@]} )) || return 0
+    {
+        flock -x 6
+        if flock -xn 8; then
+            unregister_fonts
+        fi
+        exec 8>&-
+    } 6<"$root/build"
+}
+
 stop_application() {
     local code=$1 attempt target
     stop_code=$code
@@ -107,7 +141,7 @@ run_application() {
     trap 'stop_application 143' TERM
     status "Starting $APP_NAME"
     (( stop_code == 0 )) || exit "$stop_code"
-    "$@" <&0 7>&- 9>&- &
+    "$@" <&0 7>&- 8>&- 9>&- &
     child=$!
     if (( stop_code != 0 )); then
         stop_application "$stop_code"
